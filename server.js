@@ -1,16 +1,16 @@
+
 const express = require("express");
 
 const app = express();
 
 app.use(express.json({ limit: "1mb" }));
 
-// Health check: confirmă că serverul funcționează.
+// Health check
 app.get("/", (req, res) => {
   res.status(200).send("Replya API is running 🚀");
 });
 
-// API Replya — momentan mod demonstrativ.
-// Aici va fi conectat ulterior motorul real Replya.
+// API Replya — mod demonstrativ
 app.post("/replya/analyze", (req, res) => {
   const { comment, brand = "premium" } = req.body || {};
 
@@ -35,13 +35,13 @@ app.post("/replya/analyze", (req, res) => {
   });
 });
 
-// Tokenul configurat în Railway Variables.
-const VERIFY_TOKEN = process.env.META_VERIFY_TOKEN;
+// Tokenul configurat în Railway Variables
+const VERIFY_TOKEN = (process.env.META_VERIFY_TOKEN || "").trim();
 
-// Verificarea webhook-ului solicitată de Meta.
+// Verificarea webhook-ului Meta
 app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
-  const token = req.query["hub.verify_token"];
+  const token = (req.query["hub.verify_token"] || "").trim();
   const challenge = req.query["hub.challenge"];
 
   if (!VERIFY_TOKEN) {
@@ -58,9 +58,8 @@ app.get("/webhook", (req, res) => {
   return res.sendStatus(403);
 });
 
-// Primirea notificărilor trimise de Meta.
+// Primirea notificărilor Meta
 app.post("/webhook", (req, res) => {
-  // Confirmăm rapid primirea notificării.
   res.sendStatus(200);
 
   try {
@@ -79,7 +78,6 @@ app.post("/webhook", (req, res) => {
 
         const value = change.value || {};
 
-        // Ne interesează comentariile noi, nu alte modificări ale postărilor.
         if (value.item !== "comment" || value.verb !== "add") {
           continue;
         }
@@ -99,9 +97,8 @@ app.post("/webhook", (req, res) => {
           message: comment.trim()
         });
 
-        // URMĂTORUL PAS:
-        // Trimiterea comentariului către motorul real Replya.
-        // Nu activăm încă răspunsuri automate pe Facebook.
+        // Conectarea la motorul Python va urma.
+        // Nu publicăm încă răspunsuri automate.
       }
     }
   } catch (error) {
@@ -109,7 +106,7 @@ app.post("/webhook", (req, res) => {
   }
 });
 
-// Portul este furnizat automat de Railway.
+// Pornirea serverului
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, () => {
