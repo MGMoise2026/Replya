@@ -30,6 +30,7 @@ def verify_facebook_webhook(request: Request):
     challenge = request.query_params.get("hub.challenge")
 
     verify_token = os.getenv("META_VERIFY_TOKEN")
+    print("META TOKEN CHECK:", bool(verify_token), token == verify_token)
 
     if mode == "subscribe" and token == verify_token and challenge:
         return PlainTextResponse(content=challenge)
