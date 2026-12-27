@@ -30,7 +30,7 @@ def verify_facebook_webhook(request: Request):
     challenge = request.query_params.get("hub.challenge")
 
     verify_token = os.getenv("META_VERIFY_TOKEN")
-    print("META TOKEN CHECK:", bool(verify_token), token == verify_token)
+   
 
     if mode == "subscribe" and token == verify_token and challenge:
         return PlainTextResponse(content=challenge)
@@ -87,9 +87,29 @@ def contains_emoji(text):
 # WEBHOOK (REPLYA + AI CONTROL)
 # =========================
 @app.post("/webhook/facebook")
-def facebook_webhook(data: dict):
+async def facebook_webhook(request: Request):
     try:
+        data = await request.json()
+
+        # Compatibilitate cu testarea manuală existentă
         comment = data.get("comment", "")
+
+        # Formatul notificărilor Facebook Page
+        if data.get("object") == "page":
+            for entry in data.get("entry", []):
+                for change in entry.get("changes", []):
+                    value = change.get("value", {})
+
+                    if (
+                        change.get("field") == "feed"
+                        and value.get("item") == "comment"
+                        and value.get("verb") == "add"
+                    ):
+                        comment = value.get("message", "")
+                        break
+
+        if not comment:
+            return {"status": "ignored", "reason": "No new comment"}
 
         result = analyze_comment(comment, "corporate")
 
