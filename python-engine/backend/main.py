@@ -1,14 +1,16 @@
 print("🔥🔥🔥 COD NOU MAIN")
 
-from fastapi import FastAPI
-from pydantic import BaseModel
-from backend.database import save_comment, get_comments
-from fastapi.responses import HTMLResponse
-from backend.replya import analyze_comment, ai_generate_reply
+import os
 import re
 
-app = FastAPI()
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from pydantic import BaseModel
 
+from backend.database import save_comment, get_comments
+from backend.replya import analyze_comment, ai_generate_reply
+
+app = FastAPI()
 
 # =========================
 # REQUEST MODEL
@@ -21,6 +23,18 @@ class CommentRequest(BaseModel):
 # =========================
 # ANALYZE (CORE ONLY)
 # =========================
+@app.get("/webhook/facebook")
+def verify_facebook_webhook(request: Request):
+    mode = request.query_params.get("hub.mode")
+    token = request.query_params.get("hub.verify_token")
+    challenge = request.query_params.get("hub.challenge")
+
+    verify_token = os.getenv("META_VERIFY_TOKEN")
+
+    if mode == "subscribe" and token == verify_token and challenge:
+        return PlainTextResponse(content=challenge)
+
+    raise HTTPException(status_code=403, detail="Webhook verification failed")
 @app.post("/replya/analyze")
 def analyze(req: CommentRequest):
     result = analyze_comment(
