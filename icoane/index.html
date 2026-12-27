@@ -20,7 +20,6 @@
 }
 
 * { box-sizing: border-box; }
-
 html { scroll-behavior: smooth; }
 
 body {
@@ -191,6 +190,18 @@ h2 {
   font-size: 17px;
 }
 
+.image-error {
+  height: 390px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  background: #eee7dc;
+  padding: 20px;
+  font: 14px Arial, sans-serif;
+}
+
 .process {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -249,7 +260,6 @@ footer .wrap {
   }
 
   .nav a { margin: 0 18px 0 0; }
-
   .hero { padding: 58px 0; }
 
   .about,
@@ -261,6 +271,7 @@ footer .wrap {
   section { padding: 48px 0; }
 
   .photo-card img { height: auto; }
+  .image-error { height: 300px; }
 }
 </style>
 </head>
@@ -336,20 +347,23 @@ footer .wrap {
     <div class="gallery-grid">
 
       <figure class="photo-card">
-        <img src="images/sf-ioan-rusul.webp"
-             alt="Icoană pictată în ulei pe sticlă – Sfântul Ioan Rusul">
+        <img src="./images/sf-ioan-rusul.webp"
+             alt="Icoană pictată în ulei pe sticlă – Sfântul Ioan Rusul"
+             onerror="this.outerHTML='<div class=\'image-error\'>Fotografia Sfântului Ioan Rusul nu s-a putut încărca.</div>'">
         <figcaption>Sfântul Ioan Rusul</figcaption>
       </figure>
 
       <figure class="photo-card">
-        <img src="images/sf-ana.webp"
-             alt="Icoană pictată în ulei pe sticlă – Sfânta Ana">
+        <img src="./images/sf-ana.webp"
+             alt="Icoană pictată în ulei pe sticlă – Sfânta Ana"
+             onerror="this.outerHTML='<div class=\'image-error\'>Fotografia Sfintei Ana nu s-a putut încărca.</div>'">
         <figcaption>Sfânta Ana</figcaption>
       </figure>
 
       <figure class="photo-card">
-        <img src="images/sf-nicolae.webp"
-             alt="Icoană pictată în ulei pe sticlă – Sfântul Ierarh Nicolae">
+        <img src="./images/sf-nicolae.webp"
+             alt="Icoană pictată în ulei pe sticlă – Sfântul Ierarh Nicolae"
+             onerror="this.outerHTML='<div class=\'image-error\'>Fotografia Sfântului Nicolae nu s-a putut încărca.</div>'">
         <figcaption>Sfântul Ierarh Nicolae</figcaption>
       </figure>
 
