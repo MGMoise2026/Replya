@@ -6,6 +6,8 @@ import html
 import asyncio
 import secrets
 
+from datetime import datetime, timezone
+
 import httpx
 
 from contextlib import asynccontextmanager
@@ -33,8 +35,71 @@ GRAPH_API_VERSION = os.getenv("META_GRAPH_API_VERSION", "v27.0")
 POLL_INTERVAL = int(os.getenv("POLL_INTERVAL_SECONDS", "120"))
 FEED_LIMIT = int(os.getenv("META_FEED_LIMIT", "25"))
 
-# Publicare automata permisa doar pentru aceasta postare.
 AUTO_REPLY_POST_ID = "111142484097897_1803764575082715"
+
+# Format: 2026-12-28T20:30:00+02:00
+# Fara aceasta variabila, publicarea automata ramane blocata.
+AUTO_REPLY_AFTER = os.getenv("AUTO_REPLY_AFTER")
+
+
+# =========================
+# COMMENT DATE PROTECTION
+# =========================
+
+def comment_is_after_cutoff(created_time):
+    if not AUTO_REPLY_AFTER:
+        print("AUTO_REPLY_SKIPPED: AUTO_REPLY_AFTER NOT CONFIGURED")
+        return False
+
+    if not created_time:
+        print("AUTO_REPLY_SKIPPED: COMMENT DATE MISSING")
+        return False
+
+    try:
+        cutoff_text = AUTO_REPLY_AFTER.strip()
+
+        cutoff = datetime.fromisoformat(
+            cutoff_text.replace("Z", "+00:00")
+        )
+
+        if cutoff.tzinfo is None:
+            print("AUTO_REPLY_SKIPPED: CUTOFF HAS NO TIMEZONE")
+            return False
+
+        if isinstance(created_time, (int, float)):
+            comment_date = datetime.fromtimestamp(
+                created_time,
+                tz=timezone.utc
+            )
+        else:
+            comment_text = str(created_time).strip()
+
+            if comment_text.endswith("+0000"):
+                comment_text = comment_text[:-5] + "+00:00"
+
+            if comment_text.endswith("-0000"):
+                comment_text = comment_text[:-5] + "+00:00"
+
+            comment_date = datetime.fromisoformat(
+                comment_text.replace("Z", "+00:00")
+            )
+
+            if comment_date.tzinfo is None:
+                print("AUTO_REPLY_SKIPPED: COMMENT DATE HAS NO TIMEZONE")
+                return False
+
+        return (
+            comment_date.astimezone(timezone.utc)
+            >
+            cutoff.astimezone(timezone.utc)
+        )
+
+    except (ValueError, TypeError, OverflowError) as error:
+        print(
+            "AUTO_REPLY_SKIPPED: INVALID DATE",
+            repr(error)
+        )
+        return False
 
 
 # =========================
@@ -110,10 +175,9 @@ def process_comment(
             print("AI VARIANTS ERROR:", str(error))
             result["all_variants"] = []
 
-    # Pastram decizia motorului principal Replya.
+    # Pastram raspunsul final al motorului principal Replya.
     result["reply"] = core_reply
 
-    # Metadate Facebook.
     result["meta_comment_id"] = meta_comment_id
     result["author_id"] = author_id
     result["post_id"] = post_id
@@ -126,14 +190,14 @@ def process_comment(
 
 # =========================
 # AUTOMATIC FACEBOOK REPLY
-# CONTROLLED TEST
 # =========================
 
 async def publish_reply_if_allowed(
     result,
     comment_id,
     author_id,
-    post_id
+    post_id,
+    created_time=None
 ):
     if not isinstance(result, dict):
         print("AUTO_REPLY_SKIPPED: INVALID RESULT", comment_id)
@@ -143,34 +207,33 @@ async def publish_reply_if_allowed(
         print("AUTO_REPLY_SKIPPED: DUPLICATE", comment_id)
         return
 
-    # Limitare stricta la postarea aprobata pentru test.
     if post_id != AUTO_REPLY_POST_ID:
         print("AUTO_REPLY_SKIPPED: POST NOT ALLOWED", comment_id)
         return
 
-    # Nu publicam raspunsuri pentru comentariile paginii.
     if author_id == PAGE_ID:
         print("AUTO_REPLY_SKIPPED: PAGE AUTHOR", comment_id)
         return
 
-    # Numai deciziile SAFE ale motorului Replya.
+    # Protectie temporala: numai comentarii noi.
+    if not comment_is_after_cutoff(created_time):
+        print("AUTO_REPLY_SKIPPED: BEFORE CUTOFF", comment_id)
+        return
+
     if result.get("safety_level") != "SAFE":
         print("AUTO_REPLY_SKIPPED: NOT SAFE", comment_id)
         return
 
-    # Comentariile ambigue raman fara publicare automata.
     if result.get("ambiguous") is not False:
         print("AUTO_REPLY_SKIPPED: AMBIGUOUS", comment_id)
         return
 
-    # Cazurile care necesita interventie umana sunt excluse.
     attention = result.get("attention") or {}
 
     if attention.get("action") == "notify_human":
         print("AUTO_REPLY_SKIPPED: HUMAN REVIEW", comment_id)
         return
 
-    # Folosim raspunsul final al motorului principal Replya.
     reply_text = result.get("reply")
 
     if not isinstance(reply_text, str) or not reply_text.strip():
@@ -188,7 +251,7 @@ async def publish_reply_if_allowed(
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
 
-            # Verificam daca exista deja raspunsuri la comentariu.
+            # Verificam daca pagina a raspuns deja.
             check_response = await client.get(
                 f"https://graph.facebook.com/"
                 f"{GRAPH_API_VERSION}/{comment_id}/comments",
@@ -223,7 +286,7 @@ async def publish_reply_if_allowed(
                 )
                 return
 
-            # Publicam numai dupa verificarea reusita.
+            # Publicam numai dupa toate verificarile.
             reply_response = await client.post(
                 f"https://graph.facebook.com/"
                 f"{GRAPH_API_VERSION}/{comment_id}/comments",
@@ -356,8 +419,17 @@ async def poll_facebook_comments():
 
                 comment_id = item.get("id")
                 message = (item.get("message") or "").strip()
+                created_time = item.get("created_time")
 
                 if not comment_id or not message:
+                    continue
+
+                # Filtram comentariile vechi inainte de analiza.
+                if not comment_is_after_cutoff(created_time):
+                    print(
+                        "POLLING_SKIPPED: BEFORE CUTOFF",
+                        comment_id
+                    )
                     continue
 
                 exists_in_polling = comment_exists(comment_id)
@@ -377,7 +449,6 @@ async def poll_facebook_comments():
                 author = item.get("from") or {}
 
                 author_id = author.get("id")
-                created_time = item.get("created_time")
 
                 print("POLLING: Comentariu nou:", comment_id)
 
@@ -404,7 +475,8 @@ async def poll_facebook_comments():
                         process_result,
                         comment_id,
                         author_id,
-                        post_id
+                        post_id,
+                        created_time
                     )
 
                 except Exception as error:
@@ -462,7 +534,7 @@ app = FastAPI(
 
 
 # =========================
-# REQUEST MODEL
+# REQUEST MODELS
 # =========================
 
 class CommentRequest(BaseModel):
@@ -741,6 +813,15 @@ async def facebook_webhook(
             comment_id = value.get("comment_id") or value.get("id")
             post_id = value.get("post_id")
             author_id = author.get("id")
+            created_time = value.get("created_time")
+
+            # Webhook-ul nu proceseaza comentarii vechi.
+            if not comment_is_after_cutoff(created_time):
+                print(
+                    "WEBHOOK_SKIPPED: BEFORE CUTOFF",
+                    comment_id
+                )
+                continue
 
             result = process_comment(
                 message,
@@ -748,7 +829,7 @@ async def facebook_webhook(
                 comment_id,
                 author_id,
                 post_id,
-                value.get("created_time")
+                created_time
             )
 
             processed_results.append(result)
@@ -757,7 +838,8 @@ async def facebook_webhook(
                 result,
                 comment_id,
                 author_id,
-                post_id
+                post_id,
+                created_time
             )
 
     return {
