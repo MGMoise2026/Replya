@@ -1,12 +1,20 @@
+```python
 import sqlite3
 from threading import RLock
 
-conn = sqlite3.connect("replya.db", check_same_thread=False)
-conn.row_factory = sqlite3.Row
+conn = sqlite3.connect(
+    "replya.db",
+    check_same_thread=False
+)
 
+conn.row_factory = sqlite3.Row
 db_lock = RLock()
 
-# Tabelul principal
+
+# =========================
+# DATABASE INITIALIZATION
+# =========================
+
 with db_lock:
     conn.execute("""
     CREATE TABLE IF NOT EXISTS comments (
@@ -25,10 +33,12 @@ with db_lock:
     )
     """)
 
-    # Migrare pentru bazele de date deja existente
+    # Migrare pentru bazele de date existente
     existing_columns = {
         row["name"]
-        for row in conn.execute("PRAGMA table_info(comments)").fetchall()
+        for row in conn.execute(
+            "PRAGMA table_info(comments)"
+        ).fetchall()
     }
 
     new_columns = {
@@ -44,7 +54,7 @@ with db_lock:
                 f"ALTER TABLE comments ADD COLUMN {column} {column_type}"
             )
 
-    # Același comentariu Meta nu poate fi salvat de două ori
+    # Prevenim duplicatele Facebook
     conn.execute("""
     CREATE UNIQUE INDEX IF NOT EXISTS idx_meta_comment_id
     ON comments(meta_comment_id)
@@ -52,6 +62,10 @@ with db_lock:
 
     conn.commit()
 
+
+# =========================
+# SAVE COMMENT
+# =========================
 
 def save_comment(data):
     with db_lock:
@@ -90,26 +104,46 @@ def save_comment(data):
             print("💾 SALVAT:", data.get("comment"))
             return True
 
-        print("INFO: Comentariu deja existent:", data.get("meta_comment_id"))
+        print(
+            "INFO: Comentariu deja existent:",
+            data.get("meta_comment_id")
+        )
         return False
 
 
-def get_comments():
-    with db_lock:
-        rows = conn.execute("""
-        SELECT * FROM comments
-        ORDER BY id DESC
-        """).fetchall()
+# =========================
+# CHECK DUPLICATE
+# =========================
 
-        return [dict(row) for row in rows]
-        def comment_exists(meta_comment_id):
+def comment_exists(meta_comment_id):
     if not meta_comment_id:
         return False
 
     with db_lock:
         row = conn.execute(
-            "SELECT 1 FROM comments WHERE meta_comment_id = ? LIMIT 1",
+            """
+            SELECT 1
+            FROM comments
+            WHERE meta_comment_id = ?
+            LIMIT 1
+            """,
             (meta_comment_id,)
         ).fetchone()
 
         return row is not None
+
+
+# =========================
+# GET COMMENTS
+# =========================
+
+def get_comments():
+    with db_lock:
+        rows = conn.execute("""
+        SELECT *
+        FROM comments
+        ORDER BY id DESC
+        """).fetchall()
+
+        return [dict(row) for row in rows]
+```
