@@ -1,54 +1,322 @@
-print("🔥🔥🔥 COD NOU MAIN")
-
 import os
-import re
+import hmac
+import hashlib
+import html
+import asyncio
 
-from fastapi import FastAPI, Request, HTTPException
+import httpx
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request, HTTPException, Body
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
-from backend.database import save_comment, get_comments
+from backend.database import (
+    save_comment,
+    get_comments,
+    comment_exists
+)
 from backend.replya import analyze_comment, ai_generate_reply
 
-app = FastAPI()
+
+# =========================
+# CONFIGURATION
+# =========================
+
+PAGE_ID = os.getenv("META_PAGE_ID", "111142484097897")
+PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN")
+GRAPH_API_VERSION = os.getenv("META_GRAPH_API_VERSION", "v27.0")
+
+POLL_INTERVAL = int(os.getenv("POLL_INTERVAL_SECONDS", "120"))
+FEED_LIMIT = int(os.getenv("META_FEED_LIMIT", "25"))
+
+
+# =========================
+# COMMENT PROCESSING
+# =========================
+
+def save_result(result):
+    required_fields = (
+        "comment",
+        "emotion",
+        "intent",
+        "safety_level",
+        "reply",
+        "risk",
+        "brand",
+    )
+
+    if all(field in result for field in required_fields):
+        return save_comment(result)
+
+    print("INFO: Rezultat incomplet – nu a fost salvat.")
+    return False
+
+
+def process_comment(
+    comment,
+    brand="corporate",
+    meta_comment_id=None,
+    author_id=None,
+    post_id=None,
+    created_time=None
+):
+    if meta_comment_id and comment_exists(meta_comment_id):
+        print("INFO: Comentariu deja procesat:", meta_comment_id)
+        return {"status": "duplicate", "meta_comment_id": meta_comment_id}
+
+    result = analyze_comment(
+        comment=comment,
+        user_brand=brand,
+        user_id=author_id or "anonymous"
+    )
+
+    if "safety_level" not in result:
+        return result
+
+    core_reply = result.get("reply")
+
+    if result.get("safety_level") == "BLOCK" or not core_reply:
+        result["all_variants"] = []
+    else:
+        try:
+            result["all_variants"] = ai_generate_reply(
+                comment,
+                intent=result.get("intent")
+            )
+        except Exception as error:
+            print("AI VARIANTS ERROR:", str(error))
+            result["all_variants"] = []
+
+    # Păstrăm decizia motorului principal.
+    result["reply"] = core_reply
+
+    # Metadate Facebook
+    result["meta_comment_id"] = meta_comment_id
+    result["author_id"] = author_id
+    result["post_id"] = post_id
+    result["created_time"] = created_time
+
+    save_result(result)
+
+    return result
+
+
+# =========================
+# META SIGNATURE
+# =========================
+
+def verify_meta_signature(raw_body, signature, app_secret):
+    if not signature or not signature.startswith("sha256="):
+        return False
+
+    expected = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256
+    ).hexdigest()
+
+    return hmac.compare_digest(signature, expected)
+
+
+# =========================
+# META GRAPH API
+# =========================
+
+async def graph_get(client, endpoint, params=None):
+    url = (
+        f"https://graph.facebook.com/"
+        f"{GRAPH_API_VERSION}/{endpoint}"
+    )
+
+    request_params = {
+        "access_token": PAGE_ACCESS_TOKEN
+    }
+
+    if params:
+        request_params.update(params)
+
+    response = await client.get(url, params=request_params)
+    response.raise_for_status()
+
+    data = response.json()
+
+    if "error" in data:
+        raise RuntimeError(data["error"].get("message", "Meta API error"))
+
+    return data
+
+
+async def poll_facebook_comments():
+    if not PAGE_ACCESS_TOKEN:
+        print("POLLING ERROR: PAGE_ACCESS_TOKEN missing.")
+        return
+
+    if not PAGE_ID:
+        print("POLLING ERROR: META_PAGE_ID missing.")
+        return
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+
+        # Preluăm postările recente ale paginii.
+        feed = await graph_get(
+            client,
+            f"{PAGE_ID}/feed",
+            {
+                "fields": "id",
+                "limit": FEED_LIMIT
+            }
+        )
+
+        posts = feed.get("data", [])
+
+        print("POLLING: Postări verificate:", len(posts))
+
+        for post in posts:
+            post_id = post.get("id")
+
+            if not post_id:
+                continue
+
+            # Preluăm comentariile fiecărei postări.
+            comments_data = await graph_get(
+                client,
+                f"{post_id}/comments",
+                {
+                    "fields": "id,message,from,created_time",
+                    "limit": 100
+                }
+            )
+
+            for item in comments_data.get("data", []):
+
+                comment_id = item.get("id")
+                message = (item.get("message") or "").strip()
+
+                if not comment_id or not message:
+                    continue
+
+                # Nu analizăm comentariile deja procesate.
+                if comment_exists(comment_id):
+                    continue
+
+                author = item.get("from") or {}
+
+                author_id = author.get("id")
+                created_time = item.get("created_time")
+
+                print("POLLING: Comentariu nou:", comment_id)
+
+                await asyncio.to_thread(
+                    process_comment,
+                    message,
+                    "corporate",
+                    comment_id,
+                    author_id,
+                    post_id,
+                    created_time
+                )
+
+
+# =========================
+# BACKGROUND POLLING
+# =========================
+
+async def polling_loop():
+    while True:
+        try:
+            await poll_facebook_comments()
+
+        except httpx.HTTPStatusError as error:
+            print(
+                "META HTTP ERROR:",
+                error.response.status_code,
+                error.response.text[:1000]
+            )
+
+        except Exception as error:
+            print("POLLING ERROR:", str(error))
+
+        await asyncio.sleep(POLL_INTERVAL)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    polling_task = asyncio.create_task(polling_loop())
+
+    print("REPLYA POLLING STARTED")
+
+    yield
+
+    polling_task.cancel()
+
+    try:
+        await polling_task
+    except asyncio.CancelledError:
+        pass
+
+
+app = FastAPI(
+    title="Replya API",
+    lifespan=lifespan
+)
+
 
 # =========================
 # REQUEST MODEL
 # =========================
+
 class CommentRequest(BaseModel):
     comment: str
     brand: str = "corporate"
 
 
 # =========================
-# ANALYZE (CORE ONLY)
+# WEBHOOK VERIFICATION
 # =========================
+
 @app.get("/webhook/facebook")
 def verify_facebook_webhook(request: Request):
+
     mode = request.query_params.get("hub.mode")
     token = request.query_params.get("hub.verify_token")
     challenge = request.query_params.get("hub.challenge")
 
     verify_token = os.getenv("META_VERIFY_TOKEN")
-   
 
-    if mode == "subscribe" and token == verify_token and challenge:
+    if (
+        mode == "subscribe"
+        and verify_token
+        and token == verify_token
+        and challenge
+    ):
         return PlainTextResponse(content=challenge)
 
-    raise HTTPException(status_code=403, detail="Webhook verification failed")
+    raise HTTPException(
+        status_code=403,
+        detail="Webhook verification failed"
+    )
+
+
+# =========================
+# MANUAL ANALYSIS
+# =========================
+
 @app.post("/replya/analyze")
 def analyze(req: CommentRequest):
-    result = analyze_comment(
-        comment=req.comment,
-        user_brand=req.brand
+
+    result = process_comment(
+        req.comment,
+        req.brand
     )
-    save_comment(result)
+
     return result
 
 
 # =========================
-# COMMENTS LIST
+# COMMENTS
 # =========================
+
 @app.get("/comments")
 def comments():
     return get_comments()
@@ -57,188 +325,168 @@ def comments():
 # =========================
 # DASHBOARD
 # =========================
+
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard():
-    comments = get_comments()
 
-    html = "<h1>Replya Dashboard</h1>"
+    comments_data = get_comments()
 
-    for c in comments:
-        html += f"""
-        <div style='border:1px solid #ccc; padding:10px; margin:10px;'>
-            <b>Comentariu:</b> {c['comment']} <br>
-            <b>Safety:</b> {c['safety_level']} <br>
-            <b>Reply:</b> {c['reply']} <br>
-            <b>Risk:</b> {c['risk']}
-        </div>
-        """
-
-    return html
-
-
-# =========================
-# UTILS
-# =========================
-def contains_emoji(text):
-    return bool(re.search(r"[^\w\s.,!?ăâîșțĂÂÎȘȚ]", text))
-
-
-# =========================
-# WEBHOOK (REPLYA + AI CONTROL)
-# =========================
-@app.post("/webhook/facebook")
-async def facebook_webhook(request: Request):
-    try:
-        data = await request.json()
-
-        # Compatibilitate cu testarea manuală existentă
-        comment = data.get("comment", "")
-
-        # Formatul notificărilor Facebook Page
-        if data.get("object") == "page":
-            for entry in data.get("entry", []):
-                for change in entry.get("changes", []):
-                    value = change.get("value", {})
-
-                    if (
-                        change.get("field") == "feed"
-                        and value.get("item") == "comment"
-                        and value.get("verb") == "add"
-                    ):
-                        comment = value.get("message", "")
-                        break
-
-        if not comment:
-            return {"status": "ignored", "reason": "No new comment"}
-
-        result = analyze_comment(comment, "corporate")
-
-        # 🔥 IMPORTANT: apel corect AI
-        ai_variants = ai_generate_reply(comment, intent=result.get("intent"))
-
-        # fallback dacă AI nu dă 3 variante
-        if len(ai_variants) < 3:
-            result["reply"] = ai_variants[0] if ai_variants else "Vă mulțumesc pentru mesaj."
-            result["all_variants"] = ai_variants
-            return result
-
-        # selecție sigură
-        selected = None
-
-        for v in ai_variants:
-            if "😂" not in v and "😅" not in v:
-                selected = v
-                break
-
-        if not selected:
-            selected = ai_variants[1]
-
-        result["reply"] = result.get("reply") or selected
-        result["all_variants"] = ai_variants
-
-        return result
-
-    except Exception as e:
-        print("🔥 ERROR:", str(e))
-        return {
-            "reply": "Eroare la generare: " + str(e),
-            "all_variants": [],
-            "error": str(e)
-        }
-
-
-# =========================
-# TEST AI
-# =========================
-@app.get("/test-ai")
-def test_ai():
-    result = ai_generate_reply("Serviciile voastre sunt jalnice.")
-    return {"ai_variants": result}
-
-
-@app.get("/ui", response_class=HTMLResponse)
-def simple_ui():
-    return """
+    html_content = """
+    <!DOCTYPE html>
     <html>
     <head>
-        <title>Replya UI</title>
+        <meta charset="UTF-8">
+        <title>Replya Dashboard</title>
         <style>
-            body { font-family: Arial; padding: 40px; max-width: 800px; margin: auto; }
-            textarea { width: 100%; height: 100px; font-size: 16px; }
-            button { margin-top: 10px; padding: 10px 20px; font-size: 16px; }
-            .response { margin-top: 20px; padding: 10px; border: 1px solid #ccc; }
-            .variant { margin-top: 10px; padding: 10px; border: 1px dashed #aaa; }
+            body {
+                font-family: Arial, sans-serif;
+                margin: 30px;
+                background: #f5f5f5;
+            }
+            .comment {
+                background: white;
+                border: 1px solid #ddd;
+                border-radius: 8px;
+                padding: 15px;
+                margin-bottom: 15px;
+            }
         </style>
     </head>
     <body>
+        <h1>Replya Dashboard</h1>
+    """
 
-        <h1>🔥 Replya Tester</h1>
+    for item in comments_data:
 
-        <textarea id="comment" placeholder="Scrie comentariul aici..."></textarea><br>
-        <button onclick="send()">Generează răspuns</button>
+        comment = html.escape(str(item.get("comment", "")))
+        reply = html.escape(str(item.get("reply", "")))
+        safety = html.escape(str(item.get("safety_level", "")))
+        risk = html.escape(str(item.get("risk", "")))
 
-        <div id="result" class="response"></div>
+        html_content += f"""
+        <div class="comment">
+            <b>Comentariu:</b> {comment}<br>
+            <b>Safety:</b> {safety}<br>
+            <b>Reply:</b> {reply}<br>
+            <b>Risk:</b> {risk}
+        </div>
+        """
 
-        <script>
-        async function send() {
-            const comment = document.getElementById("comment").value;
+    html_content += """
+    </body>
+    </html>
+    """
 
-            const res = await fetch("/webhook/facebook", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    comment: comment,
-                    brand: "diplomat"
-                })
-            });
+    return HTMLResponse(content=html_content)
 
-            const data = await res.json();
 
-            let html = "<h3>Reply:</h3>";
+# =========================
+# FACEBOOK WEBHOOK
+# =========================
 
-            if (data.reply) {
-                html += `
-                    <div id="main-reply" class="variant">
-                        ${data.reply}
-                        <br>
-                        <button onclick="copyText('${data.reply.replace(/'/g, "\\'")}')">Copy</button>
-                    </div>
-                `;
-            } else {
-                html += "<div>—</div>";
-            }
+@app.post("/webhook/facebook")
+async def facebook_webhook(
+    request: Request,
+    data: dict = Body(...)
+):
 
-            if (data.all_variants && data.all_variants.length > 0) {
-                html += "<h3>Variante AI:</h3>";
-                data.all_variants.forEach(v => {
-                    html += `
-                        <div class="variant" onclick="selectVariant('${v.replace(/'/g, "\\'")}')">
-                            ${v}
-                            <br>
-                            <button onclick="copyText('${v.replace(/'/g, "\\'")}'); event.stopPropagation();">Copy</button>
-                        </div>
-                    `;
-                });
-            }
+    app_secret = os.getenv("META_APP_SECRET")
 
-            document.getElementById("result").innerHTML = html;
-        }
+    if not app_secret:
+        raise HTTPException(
+            status_code=500,
+            detail="META_APP_SECRET is not configured"
+        )
 
-        function copyText(text) {
-            navigator.clipboard.writeText(text);
-            alert("Copiat!");
-        }
-        function selectVariant(text) {
-            const replyBox = document.getElementById("main-reply");
+    raw_body = await request.body()
+    signature = request.headers.get("X-Hub-Signature-256")
 
-            replyBox.innerHTML = `
-                ${text}
-                <br>
-                <button onclick="copyText('${text.replace(/'/g, "\\'")}')">Copy</button>
-            `;
-        }
-        </script>
+    if not verify_meta_signature(
+        raw_body,
+        signature,
+        app_secret
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Missing or invalid Meta signature"
+        )
 
+    if data.get("object") != "page":
+        return {"status": "ignored"}
+
+    processed_results = []
+
+    for entry in data.get("entry", []):
+
+        for change in entry.get("changes", []):
+
+            value = change.get("value", {})
+
+            if not (
+                change.get("field") == "feed"
+                and value.get("item") == "comment"
+                and value.get("verb") == "add"
+            ):
+                continue
+
+            message = (value.get("message") or "").strip()
+
+            if not message:
+                continue
+
+            author = value.get("from") or {}
+
+            result = process_comment(
+                message,
+                "corporate",
+                value.get("comment_id") or value.get("id"),
+                author.get("id"),
+                value.get("post_id"),
+                value.get("created_time")
+            )
+
+            processed_results.append(result)
+
+    return {
+        "status": "processed" if processed_results else "ignored",
+        "count": len(processed_results),
+        "results": processed_results
+    }
+
+
+# =========================
+# AI TEST
+# =========================
+
+@app.get("/test-ai")
+def test_ai():
+
+    result = ai_generate_reply(
+        "Serviciile voastre sunt jalnice."
+    )
+
+    return {"ai_variants": result}
+
+
+# =========================
+# SIMPLE UI
+# =========================
+
+@app.get("/ui", response_class=HTMLResponse)
+def simple_ui():
+
+    return """
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <title>Replya</title>
+    </head>
+    <body>
+        <h1>Replya</h1>
+        <p>Replya API is running.</p>
+        <p><a href="/docs">API Documentation</a></p>
+        <p><a href="/dashboard">Dashboard</a></p>
     </body>
     </html>
     """
