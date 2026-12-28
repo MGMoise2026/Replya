@@ -1,3 +1,4 @@
+
 import os
 import hmac
 import hashlib
@@ -61,9 +62,18 @@ def process_comment(
     post_id=None,
     created_time=None
 ):
-    if meta_comment_id and comment_exists(meta_comment_id):
-        print("INFO: Comentariu deja procesat:", meta_comment_id)
-        return {"status": "duplicate", "meta_comment_id": meta_comment_id}
+    if meta_comment_id:
+        exists_before_processing = comment_exists(meta_comment_id)
+        print(
+            f"DIAGNOSTIC PROCESS_CHECK: id={meta_comment_id} "
+            f"exists={exists_before_processing}"
+        )
+
+        if exists_before_processing:
+            print("DIAGNOSTIC PROCESS_DUPLICATE:", meta_comment_id)
+            return {"status": "duplicate", "meta_comment_id": meta_comment_id}
+
+    print("DIAGNOSTIC PROCESS_START:", meta_comment_id)
 
     result = analyze_comment(
         comment=comment,
@@ -196,8 +206,15 @@ async def poll_facebook_comments():
                 if not comment_id or not message:
                     continue
 
-                # Nu analizăm comentariile deja procesate.
-                if comment_exists(comment_id):
+                # Verificăm dacă a fost deja procesat.
+                exists_in_polling = comment_exists(comment_id)
+                print(
+                    f"DIAGNOSTIC POLLING_CHECK: id={comment_id} "
+                    f"exists={exists_in_polling}"
+                )
+
+                if exists_in_polling:
+                    print("DIAGNOSTIC POLLING_DUPLICATE:", comment_id)
                     continue
 
                 author = item.get("from") or {}
@@ -207,15 +224,32 @@ async def poll_facebook_comments():
 
                 print("POLLING: Comentariu nou:", comment_id)
 
-                await asyncio.to_thread(
-                    process_comment,
-                    message,
-                    "corporate",
-                    comment_id,
-                    author_id,
-                    post_id,
-                    created_time
-                )
+                try:
+                    process_result = await asyncio.to_thread(
+                        process_comment,
+                        message,
+                        "corporate",
+                        comment_id,
+                        author_id,
+                        post_id,
+                        created_time
+                    )
+
+                    print(
+                        "DIAGNOSTIC PROCESS_RETURNED:",
+                        comment_id,
+                        process_result.get("status", "processed")
+                        if isinstance(process_result, dict)
+                        else type(process_result).__name__
+                    )
+
+                except Exception as error:
+                    print(
+                        "DIAGNOSTIC PROCESS_EXCEPTION:",
+                        comment_id,
+                        repr(error)
+                    )
+                    raise
 
 
 # =========================
