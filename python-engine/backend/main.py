@@ -185,37 +185,70 @@ async def publish_reply_if_allowed(
         print("AUTO_REPLY_SKIPPED: NO COMMENT ID")
         return
 
-    reply_url = (
-        f"https://graph.facebook.com/"
-        f"{GRAPH_API_VERSION}/{comment_id}/comments"
-    )
-
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                reply_url,
+
+            # Verificam daca exista deja raspunsuri la comentariu.
+            check_response = await client.get(
+                f"https://graph.facebook.com/"
+                f"{GRAPH_API_VERSION}/{comment_id}/comments",
+                params={
+                    "fields": "id,from",
+                    "limit": 100,
+                    "access_token": PAGE_ACCESS_TOKEN
+                }
+            )
+
+            check_data = check_response.json()
+
+            if check_response.is_error or "error" in check_data:
+                print(
+                    "AUTO_REPLY_SKIPPED: CANNOT CHECK EXISTING REPLIES",
+                    comment_id,
+                    check_data
+                )
+                return
+
+            existing_replies = check_data.get("data", [])
+
+            page_already_replied = any(
+                (reply.get("from") or {}).get("id") == PAGE_ID
+                for reply in existing_replies
+            )
+
+            if page_already_replied:
+                print(
+                    "AUTO_REPLY_SKIPPED: PAGE ALREADY REPLIED",
+                    comment_id
+                )
+                return
+
+            # Publicam numai dupa verificarea reusita.
+            reply_response = await client.post(
+                f"https://graph.facebook.com/"
+                f"{GRAPH_API_VERSION}/{comment_id}/comments",
                 data={
                     "message": reply_text.strip(),
                     "access_token": PAGE_ACCESS_TOKEN
                 }
             )
 
-        reply_data = response.json()
+            reply_data = reply_response.json()
 
-        if response.is_error or "error" in reply_data:
+            if reply_response.is_error or "error" in reply_data:
+                print(
+                    "AUTO_REPLY_FACEBOOK_ERROR:",
+                    comment_id,
+                    reply_data
+                )
+                return
+
             print(
-                "AUTO_REPLY_FACEBOOK_ERROR:",
+                "AUTO_REPLY_PUBLISHED:",
                 comment_id,
-                reply_data
+                reply_data.get("id"),
+                reply_text
             )
-            return
-
-        print(
-            "AUTO_REPLY_PUBLISHED:",
-            comment_id,
-            reply_data.get("id"),
-            reply_text
-        )
 
     except Exception as error:
         print(
