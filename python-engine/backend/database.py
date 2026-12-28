@@ -1,9 +1,16 @@
 
+import os
 import sqlite3
 from threading import RLock
 
+# Pe Railway, baza de date sta pe volum, ca sa ramana dupa redeploy
+db_path = os.path.join(
+    os.getenv("RAILWAY_VOLUME_MOUNT_PATH", ""),
+    "replya.db"
+)
+
 conn = sqlite3.connect(
-    "replya.db",
+    db_path,
     check_same_thread=False
 )
 
