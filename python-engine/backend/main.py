@@ -1,3 +1,4 @@
+
 import os
 import hmac
 import hashlib
@@ -17,6 +18,7 @@ from backend.database import (
     get_comments,
     comment_exists
 )
+
 from backend.replya import analyze_comment, ai_generate_reply
 
 
@@ -31,6 +33,9 @@ GRAPH_API_VERSION = os.getenv("META_GRAPH_API_VERSION", "v27.0")
 POLL_INTERVAL = int(os.getenv("POLL_INTERVAL_SECONDS", "120"))
 FEED_LIMIT = int(os.getenv("META_FEED_LIMIT", "25"))
 
+# Publicare automata permisa doar pentru aceasta postare.
+AUTO_REPLY_POST_ID = "111142484097897_1803764575082715"
+
 
 # =========================
 # COMMENT PROCESSING
@@ -44,7 +49,7 @@ def save_result(result):
         "safety_level",
         "reply",
         "risk",
-        "brand",
+        "brand"
     )
 
     if all(field in result for field in required_fields):
@@ -64,13 +69,19 @@ def process_comment(
 ):
     if meta_comment_id:
         exists_before_processing = comment_exists(meta_comment_id)
+
         print(
             f"DIAGNOSTIC PROCESS_CHECK: id={meta_comment_id} "
             f"exists={exists_before_processing}"
         )
+
         if exists_before_processing:
             print("DIAGNOSTIC PROCESS_DUPLICATE:", meta_comment_id)
-            return {"status": "duplicate", "meta_comment_id": meta_comment_id}
+
+            return {
+                "status": "duplicate",
+                "meta_comment_id": meta_comment_id
+            }
 
     print("DIAGNOSTIC PROCESS_START:", meta_comment_id)
 
@@ -87,20 +98,22 @@ def process_comment(
 
     if result.get("safety_level") == "BLOCK" or not core_reply:
         result["all_variants"] = []
+
     else:
         try:
             result["all_variants"] = ai_generate_reply(
                 comment,
                 intent=result.get("intent")
             )
+
         except Exception as error:
             print("AI VARIANTS ERROR:", str(error))
             result["all_variants"] = []
 
-    # Păstrăm decizia motorului principal.
+    # Pastram decizia motorului principal Replya.
     result["reply"] = core_reply
 
-    # Metadate Facebook
+    # Metadate Facebook.
     result["meta_comment_id"] = meta_comment_id
     result["author_id"] = author_id
     result["post_id"] = post_id
@@ -109,6 +122,107 @@ def process_comment(
     save_result(result)
 
     return result
+
+
+# =========================
+# AUTOMATIC FACEBOOK REPLY
+# CONTROLLED TEST
+# =========================
+
+async def publish_reply_if_allowed(
+    result,
+    comment_id,
+    author_id,
+    post_id
+):
+    if not isinstance(result, dict):
+        print("AUTO_REPLY_SKIPPED: INVALID RESULT", comment_id)
+        return
+
+    if result.get("status") == "duplicate":
+        print("AUTO_REPLY_SKIPPED: DUPLICATE", comment_id)
+        return
+
+    # Limitare stricta la postarea aprobata pentru test.
+    if post_id != AUTO_REPLY_POST_ID:
+        print("AUTO_REPLY_SKIPPED: POST NOT ALLOWED", comment_id)
+        return
+
+    # Nu publicam raspunsuri pentru comentariile paginii.
+    if author_id == PAGE_ID:
+        print("AUTO_REPLY_SKIPPED: PAGE AUTHOR", comment_id)
+        return
+
+    # Numai deciziile SAFE ale motorului Replya.
+    if result.get("safety_level") != "SAFE":
+        print("AUTO_REPLY_SKIPPED: NOT SAFE", comment_id)
+        return
+
+    # Comentariile ambigue raman fara publicare automata.
+    if result.get("ambiguous") is not False:
+        print("AUTO_REPLY_SKIPPED: AMBIGUOUS", comment_id)
+        return
+
+    # Cazurile care necesita interventie umana sunt excluse.
+    attention = result.get("attention") or {}
+
+    if attention.get("action") == "notify_human":
+        print("AUTO_REPLY_SKIPPED: HUMAN REVIEW", comment_id)
+        return
+
+    # Folosim raspunsul final al motorului principal Replya.
+    reply_text = result.get("reply")
+
+    if not isinstance(reply_text, str) or not reply_text.strip():
+        print("AUTO_REPLY_SKIPPED: EMPTY REPLY", comment_id)
+        return
+
+    if not PAGE_ACCESS_TOKEN:
+        print("AUTO_REPLY_SKIPPED: NO PAGE TOKEN", comment_id)
+        return
+
+    if not comment_id:
+        print("AUTO_REPLY_SKIPPED: NO COMMENT ID")
+        return
+
+    reply_url = (
+        f"https://graph.facebook.com/"
+        f"{GRAPH_API_VERSION}/{comment_id}/comments"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                reply_url,
+                data={
+                    "message": reply_text.strip(),
+                    "access_token": PAGE_ACCESS_TOKEN
+                }
+            )
+
+        reply_data = response.json()
+
+        if response.is_error or "error" in reply_data:
+            print(
+                "AUTO_REPLY_FACEBOOK_ERROR:",
+                comment_id,
+                reply_data
+            )
+            return
+
+        print(
+            "AUTO_REPLY_PUBLISHED:",
+            comment_id,
+            reply_data.get("id"),
+            reply_text
+        )
+
+    except Exception as error:
+        print(
+            "AUTO_REPLY_PUBLISH_EXCEPTION:",
+            comment_id,
+            repr(error)
+        )
 
 
 # =========================
@@ -151,10 +265,16 @@ async def graph_get(client, endpoint, params=None):
     data = response.json()
 
     if "error" in data:
-        raise RuntimeError(data["error"].get("message", "Meta API error"))
+        raise RuntimeError(
+            data["error"].get("message", "Meta API error")
+        )
 
     return data
 
+
+# =========================
+# FACEBOOK COMMENT POLLING
+# =========================
 
 async def poll_facebook_comments():
     if not PAGE_ACCESS_TOKEN:
@@ -181,8 +301,10 @@ async def poll_facebook_comments():
         print("POLLING: Postări verificate:", len(posts))
 
         for post in posts:
-            if post.get("id") != "111142484097897_1803764575082715":
+
+            if post.get("id") != AUTO_REPLY_POST_ID:
                 continue
+
             post_id = post.get("id")
 
             if not post_id:
@@ -206,12 +328,17 @@ async def poll_facebook_comments():
                     continue
 
                 exists_in_polling = comment_exists(comment_id)
+
                 print(
                     f"DIAGNOSTIC POLLING_CHECK: id={comment_id} "
                     f"exists={exists_in_polling}"
                 )
+
                 if exists_in_polling:
-                    print("DIAGNOSTIC POLLING_DUPLICATE:", comment_id)
+                    print(
+                        "DIAGNOSTIC POLLING_DUPLICATE:",
+                        comment_id
+                    )
                     continue
 
                 author = item.get("from") or {}
@@ -231,6 +358,7 @@ async def poll_facebook_comments():
                         post_id,
                         created_time
                     )
+
                     print(
                         "DIAGNOSTIC PROCESS_RETURNED:",
                         comment_id,
@@ -238,6 +366,14 @@ async def poll_facebook_comments():
                         if isinstance(process_result, dict)
                         else type(process_result).__name__
                     )
+
+                    await publish_reply_if_allowed(
+                        process_result,
+                        comment_id,
+                        author_id,
+                        post_id
+                    )
+
                 except Exception as error:
                     print(
                         "DIAGNOSTIC PROCESS_EXCEPTION:",
@@ -281,6 +417,7 @@ async def lifespan(app: FastAPI):
 
     try:
         await polling_task
+
     except asyncio.CancelledError:
         pass
 
@@ -368,9 +505,13 @@ async def publish_facebook_reply(
         )
 
     if not x_replya_admin_token or not secrets.compare_digest(
-        x_replya_admin_token, admin_token
+        x_replya_admin_token,
+        admin_token
     ):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized"
+        )
 
     if (
         req.comment_id != expected_comment_id
@@ -378,7 +519,10 @@ async def publish_facebook_reply(
     ):
         raise HTTPException(
             status_code=400,
-            detail="Acest endpoint este permis doar pentru comentariul și mesajul testului aprobat."
+            detail=(
+                "Acest endpoint este permis doar pentru "
+                "comentariul și mesajul testului aprobat."
+            )
         )
 
     if not PAGE_ACCESS_TOKEN:
@@ -406,10 +550,12 @@ async def publish_facebook_reply(
 
         if response.is_error or "error" in data:
             print("FACEBOOK REPLY ERROR:", data)
+
             raise HTTPException(
                 status_code=502,
                 detail=data.get("error", {}).get(
-                    "message", "Facebook nu a acceptat răspunsul."
+                    "message",
+                    "Facebook nu a acceptat răspunsul."
                 )
             )
 
@@ -428,6 +574,7 @@ async def publish_facebook_reply(
 
     except httpx.RequestError as error:
         print("FACEBOOK REPLY CONNECTION ERROR:", repr(error))
+
         raise HTTPException(
             status_code=502,
             detail="Nu s-a putut contacta Facebook Graph API."
@@ -464,6 +611,7 @@ def dashboard():
                 margin: 30px;
                 background: #f5f5f5;
             }
+
             .comment {
                 background: white;
                 border: 1px solid #ddd;
@@ -557,16 +705,27 @@ async def facebook_webhook(
 
             author = value.get("from") or {}
 
+            comment_id = value.get("comment_id") or value.get("id")
+            post_id = value.get("post_id")
+            author_id = author.get("id")
+
             result = process_comment(
                 message,
                 "corporate",
-                value.get("comment_id") or value.get("id"),
-                author.get("id"),
-                value.get("post_id"),
+                comment_id,
+                author_id,
+                post_id,
                 value.get("created_time")
             )
 
             processed_results.append(result)
+
+            await publish_reply_if_allowed(
+                result,
+                comment_id,
+                author_id,
+                post_id
+            )
 
     return {
         "status": "processed" if processed_results else "ignored",
