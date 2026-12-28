@@ -1,14 +1,14 @@
-
 import os
 import hmac
 import hashlib
 import html
 import asyncio
+import secrets
 
 import httpx
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException, Body
+from fastapi import FastAPI, Request, HTTPException, Body, Header
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
@@ -68,7 +68,6 @@ def process_comment(
             f"DIAGNOSTIC PROCESS_CHECK: id={meta_comment_id} "
             f"exists={exists_before_processing}"
         )
-
         if exists_before_processing:
             print("DIAGNOSTIC PROCESS_DUPLICATE:", meta_comment_id)
             return {"status": "duplicate", "meta_comment_id": meta_comment_id}
@@ -168,7 +167,6 @@ async def poll_facebook_comments():
 
     async with httpx.AsyncClient(timeout=30.0) as client:
 
-        # Preluăm postările recente ale paginii.
         feed = await graph_get(
             client,
             f"{PAGE_ID}/feed",
@@ -188,7 +186,6 @@ async def poll_facebook_comments():
             if not post_id:
                 continue
 
-            # Preluăm comentariile fiecărei postări.
             comments_data = await graph_get(
                 client,
                 f"{post_id}/comments",
@@ -206,13 +203,11 @@ async def poll_facebook_comments():
                 if not comment_id or not message:
                     continue
 
-                # Verificăm dacă a fost deja procesat.
                 exists_in_polling = comment_exists(comment_id)
                 print(
                     f"DIAGNOSTIC POLLING_CHECK: id={comment_id} "
                     f"exists={exists_in_polling}"
                 )
-
                 if exists_in_polling:
                     print("DIAGNOSTIC POLLING_DUPLICATE:", comment_id)
                     continue
@@ -234,7 +229,6 @@ async def poll_facebook_comments():
                         post_id,
                         created_time
                     )
-
                     print(
                         "DIAGNOSTIC PROCESS_RETURNED:",
                         comment_id,
@@ -242,7 +236,6 @@ async def poll_facebook_comments():
                         if isinstance(process_result, dict)
                         else type(process_result).__name__
                     )
-
                 except Exception as error:
                     print(
                         "DIAGNOSTIC PROCESS_EXCEPTION:",
@@ -305,6 +298,11 @@ class CommentRequest(BaseModel):
     brand: str = "corporate"
 
 
+class FacebookReplyRequest(BaseModel):
+    comment_id: str
+    message: str
+
+
 # =========================
 # WEBHOOK VERIFICATION
 # =========================
@@ -345,6 +343,93 @@ def analyze(req: CommentRequest):
     )
 
     return result
+
+
+# =========================
+# MANUAL FACEBOOK REPLY
+# CONTROLLED TEST
+# =========================
+
+@app.post("/replya/facebook/reply")
+async def publish_facebook_reply(
+    req: FacebookReplyRequest,
+    x_replya_admin_token: str | None = Header(default=None)
+):
+    expected_comment_id = "1790559833069856_1830220861386973"
+    expected_message = "Va multumesc!"
+    admin_token = os.getenv("REPLYA_ADMIN_TOKEN")
+
+    if not admin_token:
+        raise HTTPException(
+            status_code=503,
+            detail="REPLYA_ADMIN_TOKEN nu este configurat în Railway."
+        )
+
+    if not x_replya_admin_token or not secrets.compare_digest(
+        x_replya_admin_token, admin_token
+    ):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    if (
+        req.comment_id != expected_comment_id
+        or req.message != expected_message
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Acest endpoint este permis doar pentru comentariul și mesajul testului aprobat."
+        )
+
+    if not PAGE_ACCESS_TOKEN:
+        raise HTTPException(
+            status_code=503,
+            detail="PAGE_ACCESS_TOKEN nu este configurat."
+        )
+
+    url = (
+        f"https://graph.facebook.com/"
+        f"{GRAPH_API_VERSION}/{req.comment_id}/comments"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                url,
+                data={
+                    "message": req.message,
+                    "access_token": PAGE_ACCESS_TOKEN
+                }
+            )
+
+        data = response.json()
+
+        if response.is_error or "error" in data:
+            print("FACEBOOK REPLY ERROR:", data)
+            raise HTTPException(
+                status_code=502,
+                detail=data.get("error", {}).get(
+                    "message", "Facebook nu a acceptat răspunsul."
+                )
+            )
+
+        print(
+            "FACEBOOK REPLY PUBLISHED:",
+            req.comment_id,
+            data.get("id")
+        )
+
+        return {
+            "status": "published",
+            "comment_id": req.comment_id,
+            "reply_id": data.get("id"),
+            "message": req.message
+        }
+
+    except httpx.RequestError as error:
+        print("FACEBOOK REPLY CONNECTION ERROR:", repr(error))
+        raise HTTPException(
+            status_code=502,
+            detail="Nu s-a putut contacta Facebook Graph API."
+        )
 
 
 # =========================
