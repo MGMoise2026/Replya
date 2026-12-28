@@ -1,9 +1,22 @@
 
+import os
 import sqlite3
 from threading import RLock
 
+# Pe Railway folosim Volume-ul persistent.
+# Local, baza ramane in directorul proiectului.
+if os.getenv("RAILWAY_ENVIRONMENT"):
+    DB_PATH = "/app/data/replya.db"
+else:
+    DB_PATH = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "replya.db"
+    )
+
+os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+
 conn = sqlite3.connect(
-    "replya.db",
+    DB_PATH,
     check_same_thread=False
 )
 
@@ -33,7 +46,6 @@ with db_lock:
     )
     """)
 
-    # Migrare pentru bazele de date existente
     existing_columns = {
         row["name"]
         for row in conn.execute(
@@ -54,13 +66,14 @@ with db_lock:
                 f"ALTER TABLE comments ADD COLUMN {column} {column_type}"
             )
 
-    # Prevenim duplicatele Facebook
     conn.execute("""
     CREATE UNIQUE INDEX IF NOT EXISTS idx_meta_comment_id
     ON comments(meta_comment_id)
     """)
 
     conn.commit()
+
+print("DATABASE PATH:", DB_PATH)
 
 
 # =========================
