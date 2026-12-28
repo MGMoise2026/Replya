@@ -181,6 +181,8 @@ async def poll_facebook_comments():
         print("POLLING: Postări verificate:", len(posts))
 
         for post in posts:
+            if post.get("id") != "111142484097897_1803764575082715":
+                continue
             post_id = post.get("id")
 
             if not post_id:
