@@ -1,4 +1,4 @@
-```python
+
 import sqlite3
 from threading import RLock
 
@@ -146,4 +146,3 @@ def get_comments():
         """).fetchall()
 
         return [dict(row) for row in rows]
-```
