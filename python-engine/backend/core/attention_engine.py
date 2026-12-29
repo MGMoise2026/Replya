@@ -1,3 +1,4 @@
+
 from backend.core.client_config import CLIENT_CONFIG
 
 
@@ -24,11 +25,44 @@ def detect_attention_priority(comment, safety_level, risk, brand, context):
     }
 
     # -------------------------
-    # HIGH attention
+    # BLOCK — fără notificare automată
+    # -------------------------
+    if safety_level == "BLOCK":
+        explain["trigger"] = "blocked_comment"
+        explain["reasons"].append("safety_block")
+
+        return (
+            {
+                "priority": "LOW",
+                "reason": "blocked_comment",
+                "action": "none",
+                "sla": "normal"
+            },
+            explain
+        )
+
+    # -------------------------
+    # SENSITIVE — HUMAN REVIEW
+    # -------------------------
+    if safety_level == "SENSITIVE":
+        explain["trigger"] = "sensitive_comment"
+        explain["reasons"].append("human_review_required")
+
+        return (
+            {
+                "priority": "HIGH",
+                "reason": "sensitive_comment",
+                "action": "notify_human",
+                "sla": "urgent"
+            },
+            explain
+        )
+
+    # -------------------------
+    # HIGH attention — risc repetitiv
     # -------------------------
     if (
-        safety_level != "BLOCK"
-        and risk >= cfg["risk_threshold"]
+        risk >= cfg["risk_threshold"]
         and current_count >= cfg["attention_high_after"]
     ):
         explain["trigger"] = "repetitive_semantic_risk"
@@ -46,7 +80,7 @@ def detect_attention_priority(comment, safety_level, risk, brand, context):
         )
 
     # -------------------------
-    # BASELINE (LOW / MEDIUM)
+    # BASELINE — LOW / MEDIUM
     # -------------------------
     explain["trigger"] = "baseline"
 

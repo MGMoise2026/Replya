@@ -52,14 +52,19 @@ def detect_safety_level(decision, emotion, risk, intent, brand, sarcasm_level, s
     if decision == "BLOCK" or risk >= preset["block_risk"]:
         return "BLOCK"
 
-    # =========================
-    # 6) NEGATIVE EMOTION
+       # =========================
+    # 6) NEGATIVE FEEDBACK
     # =========================
     if emotion == "NEGATIVE":
+        if intent in ("FEEDBACK", "COMPLAINT", "CRITICISM"):
+            return "SENSITIVE"
+
         if preset["sensitive_risk"] <= 25:
             return "SENSITIVE"
+
         if risk < preset["sensitive_risk"]:
             return "SAFE"
+
         return "SENSITIVE"
 
     # =========================

@@ -113,6 +113,10 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     # =========================
     ai_intent = ai_result.get("intent")
     ai_conf = ai_result.get("confidence", 0)
+    ai_emotion = ai_result.get("emotion")
+
+    if ai_emotion and ai_conf >= 0.7:
+        emotion = ai_emotion
 
     if (
         ai_intent

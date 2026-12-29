@@ -1,118 +1,138 @@
-import random
+
 import re
 
-from backend.raspunsuri.reply_universe_v1 import (
-    SAFE_TEMPLATES,
-    SENSITIVE_TEMPLATES
-)
-from backend.ai.stylist_contract import ai_style_rewrite
+from backend.openai_client import get_client
 
 
-USER_REPLY_INDEX = {}
-GLOBAL_REPLY_INDEX = {}
+MODEL = "gpt-4o-mini"
 
 
-def has_emoji(text):
-    return bool(
-        re.search(
-            r"[^\w\s.,!?ăâîșțĂÂÎȘȚ]",
-            text
-        )
-    )
+def _fallback_reply(intent):
+    intent = (intent or "GENERAL").upper()
 
-
-def enforce_polite(text: str) -> str:
-    if not text:
-        return text
-
-    replacements = {
-        "îți": "vă",
-        "iti": "vă",
-        "te ": "vă ",
-        " te": " vă",
-        "tine": "dumneavoastră",
-        " tine": " dumneavoastră",
-        "tu": "dumneavoastră",
-        " Tu": " Dumneavoastră",
-        "ta ": "dumneavoastră ",
-        "ta.": "dumneavoastră.",
-        "tău": "dumneavoastră",
-        "tă": "dumneavoastră"
+    fallbacks = {
+        "PRAISE": "Vă mulțumesc pentru apreciere!",
+        "SPIRITUAL": "Vă mulțumesc pentru gândurile bune!",
+        "GREETING": "Vă mulțumesc! Vă doresc o zi frumoasă!",
+        "GENERAL": "Vă mulțumesc pentru mesaj."
     }
 
-    for old, new in replacements.items():
-        text = text.replace(old, new)
-
-    return text
+    return fallbacks.get(intent, "Vă mulțumesc pentru mesaj.")
 
 
-SPIRITUAL_TEMPLATES = [
-    "🙏 Vă doresc liniște sufletească și bine pentru dumneavoastră și cei dragi.",
-    "🙏 Vă trimit gânduri bune și multă pace în suflet.",
-    "🙏 Să aveți parte de liniște și binecuvântare în viața dumneavoastră.",
-    "🙏 Gânduri bune pentru dumneavoastră și familia dumneavoastră."
-]
+def _is_valid_reply(reply):
+    if not isinstance(reply, str):
+        return False
 
+    reply = reply.strip()
 
-SENSITIVE_FEEDBACK_TEMPLATES = [
-    "Înțelegem punctul dumneavoastră de vedere și vă mulțumim pentru feedback.",
-    "Înțelegem observația dumneavoastră și vă mulțumim pentru mesaj.",
-    "Înțelegem ce ați semnalat și apreciem că ne-ați transmis feedback-ul.",
-    "Am înțeles punctul dumneavoastră de vedere și vă mulțumim pentru mesaj."
-]
+    if not reply or len(reply) > 500:
+        return False
 
-
-PRAISE_TEMPLATES = [
-    "Ne bucurăm că experiența a fost una pozitivă. Mulțumim!",
-    "Ne bucurăm să auzim asta. Mulțumim pentru mesaj!",
-    "Mulțumim! Ne bucurăm că totul a fost în regulă."
-]
-
-
-PRAISE_TEMPLATES_BY_BRAND = {
-    "corporate": [
-        "Ne bucurăm că experiența a fost una pozitivă. Mulțumim!",
-        "Vă mulțumim pentru apreciere. Ne bucurăm că totul a fost în regulă."
-    ],
-    "friendly": [
-        "Super! Ne bucurăm mult că ți-a plăcut 🙌",
-        "Yay! Ne bucurăm că totul a fost ok 😄"
-    ],
-    "premium": [
-        "Ne bucurăm că experiența a fost la nivelul așteptărilor.",
-        "Apreciem feedback-ul și ne bucurăm că experiența a fost una pozitivă."
+    forbidden_phrases = [
+        "vă mulțumim",
+        "va multumim",
+        "echipa noastră",
+        "echipa noastra",
+        "revenim",
+        "te mulțumesc",
+        "îți mulțumesc",
+        "iti multumesc",
+        "mulțumim",
+        "multumim",
+        "ți-am",
+        "ți voi",
+        "suntem bucuroși",
+        "suntem bucuroase"
     ]
-}
+
+    lowered = reply.lower()
+
+    if any(phrase in lowered for phrase in forbidden_phrases):
+        return False
+
+    informal_patterns = [
+        r"\btu\b",
+        r"\bte\b",
+        r"\bți\b",
+        r"\biti\b",
+        r"\btău\b",
+        r"\bta\b",
+        r"\btine\b"
+    ]
+
+    if any(re.search(pattern, lowered) for pattern in informal_patterns):
+        return False
+
+    return True
 
 
-def pick_variant(user_id, templates):
-    if not templates:
-        return None
 
-    key = tuple(templates)
+def _build_prompt(intent, emotion, brand, sarcasm_level):
+    return f"""
+Ești Replya, un asistent care formulează răspunsuri personale
+la comentariile primite pe rețelele sociale.
 
-    if key not in GLOBAL_REPLY_INDEX:
-        GLOBAL_REPLY_INDEX[key] = {
-            "index": 0,
-            "shuffled": random.sample(templates, len(templates))
-        }
+VOCEA AUTORULUI:
+- Scrii în numele unei singure persoane.
+- Vorbești întotdeauna la persoana I singular.
+- Te adresezi interlocutorului cu dumneavoastră.
+- Folosești forme precum: Vă mulțumesc, Mă bucur,
+  Apreciez, Vă doresc.
+- Nu folosești niciodată: noi, echipa noastră, vă mulțumim,
+  îți, te, tu, tău.
 
-    data = GLOBAL_REPLY_INDEX[key]
-    shuffled_templates = data["shuffled"]
+STIL:
+- Cald, firesc, uman și respectuos.
+- Prietenos, fără familiaritate exagerată.
+- Scurt: de preferat o singură propoziție.
+- Răspunsul trebuie să pară scris spontan de o persoană.
+- Nu folosi limbaj corporatist, solemn sau artificial.
 
-    if user_id not in USER_REPLY_INDEX:
-        USER_REPLY_INDEX[user_id] = 0
+INTENȚIE: {intent}
+EMOȚIE: {emotion}
+SARCASM: {sarcasm_level}
+BRAND: {brand}
 
-    global_index = data["index"]
-    user_index = USER_REPLY_INDEX[user_id]
+REGULI ÎN FUNCȚIE DE COMENTARIU:
 
-    index = (global_index + user_index) % len(shuffled_templates)
-    choice = shuffled_templates[index]
+APRECIERI:
+- Mulțumește simplu și natural.
+- Nu adăuga explicații despre frumusețe, spiritualitate
+  sau semnificații dacă nu sunt solicitate.
+- Nu presupune că persoana a cumpărat sau a folosit ceva.
 
-    GLOBAL_REPLY_INDEX[key]["index"] += 1
-    USER_REPLY_INDEX[user_id] += 1
+NERĂBDARE ȘI INTERES:
+- Răspunde cu bucurie și naturalețe.
+- Nu vorbi despre experiențe plăcute.
+- Nu promite când va fi gata lucrarea.
+- Nu inventa informații despre etapele următoare.
 
-    return choice
+MESAJE SPIRITUALE:
+- Răspunde cu respect și căldură.
+- Păstrează simplitatea mesajului.
+- Nu transforma o urare scurtă într-un discurs religios.
+- Nu folosi automat formule pompoase.
+
+CRITICI ȘI OBSERVAȚII:
+- Recunoaște politicos opinia persoanei.
+- Nu te apăra și nu contrazice.
+- Nu spune că fiecare gust este subiectiv.
+- Nu minimaliza observația.
+- Nu inventa explicații sau justificări.
+
+REGULI GENERALE:
+- Răspunde strict la mesajul primit.
+- Nu repeta comentariul cu alte cuvinte.
+- Nu adăuga a doua propoziție dacă prima este suficientă.
+- Nu folosi clișee.
+- Nu promite verificări, reveniri sau alte acțiuni.
+- Nu inventa informații.
+- Păstrează limba comentariului.
+
+Returnează exclusiv răspunsul final, fără ghilimele
+și fără explicații.
+"""
 
 
 def generate_reply(
@@ -125,94 +145,65 @@ def generate_reply(
     context=None
 ):
     context = context or {}
-    user_id = context.get("user_id", "anon")
 
-    # 1. BLOCK = tăcere absolută
+    # Nu răspundem automat în situații blocate.
     if safety_level == "BLOCK":
         return None
 
-    # 2. Mesaje spirituale
-    if intent == "SPIRITUAL":
-        return pick_variant(user_id, SPIRITUAL_TEMPLATES)
-
-    # 3. Aprecieri
-    if intent == "PRAISE":
-        brand_templates = PRAISE_TEMPLATES_BY_BRAND.get(
-            brand,
-            PRAISE_TEMPLATES
-        )
-        return pick_variant(user_id, brand_templates)
-
-    # 4. Sarcasm subtil
-    if sarcasm_level == "SOFT":
-        return pick_variant(
-            user_id,
-            SENSITIVE_FEEDBACK_TEMPLATES
-        )
-
-    # 5. Răspunsuri în conversații existente
-    if context.get("is_reply"):
-        if safety_level == "SENSITIVE":
-            return "Am înțeles. Analizăm și revenim dacă sunt noutăți."
-
-    # 6. Feedback repetat
-    if (
-        safety_level == "SENSITIVE"
-        and intent == "FEEDBACK"
-        and memory
-    ):
-        if memory.get("current_count", 1) >= 2:
-            return (
-                "Am notat deja acest aspect și îl avem în vedere. "
-                "Revenim când apar informații noi."
-            )
-
-    # 7. Întrebări
+    # Întrebările sunt lăsate operatorului.
     if intent == "QUESTION":
-        return (
-            "Vă mulțumim pentru întrebare. "
-            "Echipa noastră vă va oferi un răspuns "
-            "în cel mai scurt timp."
-        )
+        return None
 
-    # 8. Feedback sensibil
-    if safety_level == "SENSITIVE" and intent == "FEEDBACK":
-        return pick_variant(
-            user_id,
-            SENSITIVE_FEEDBACK_TEMPLATES
-        )
-
-    # 9. Emoție negativă
-    if emotion == "NEGATIVE":
-        return "Mulțumim pentru mesaj. Analizăm observația."
-
-    # 10. Comentarii SAFE
-    if safety_level == "SAFE":
-        reply = pick_variant(user_id, SAFE_TEMPLATES)
-
-        if reply:
-            styled = ai_style_rewrite(reply, tone="calm")
-            if styled:
-                reply = styled
-
-        return enforce_polite(reply)
-
-    # 11. Comentarii SENSITIVE
+    # Situațiile care necesită atenție umană.
     if safety_level == "SENSITIVE":
-        reply = pick_variant(user_id, SENSITIVE_TEMPLATES)
+        return None
+
+    if intent in ("HATE", "SARCASTIC_ATTACK"):
+        return None
+
+    if sarcasm_level == "AGGRESSIVE":
+        return None
+
+    comment = context.get("original_comment", "")
+
+    if not isinstance(comment, str) or not comment.strip():
+        return _fallback_reply(intent)
+
+    prompt = _build_prompt(
+        intent=intent,
+        emotion=emotion,
+        brand=brand or "personal",
+        sarcasm_level=sarcasm_level
+    )
+
+    try:
+        response = get_client().chat.completions.create(
+            model=MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": prompt
+                },
+                {
+                    "role": "user",
+                    "content": comment.strip()
+                }
+            ],
+            temperature=0.75,
+            max_tokens=120
+        )
+
+        reply = response.choices[0].message.content
 
         if reply:
-            styled = ai_style_rewrite(reply, tone="calm")
-            if styled:
-                reply = styled
+            reply = reply.strip().strip('"').strip("'")
 
-        return enforce_polite(reply)
+            if _is_valid_reply(reply):
+                return reply
 
-    # 12. Răspuns implicit
-    reply = "Mulțumim pentru mesaj."
+        print("REPLY GENERATOR: invalid AI response")
 
-    if has_emoji(context.get("original_comment", "")):
-        if "🙏" not in reply:
-            reply += " 🙏"
+    except Exception as error:
+        print("REPLY GENERATOR ERROR:", repr(error))
 
-    return enforce_polite(reply)
+    return _fallback_reply(intent)

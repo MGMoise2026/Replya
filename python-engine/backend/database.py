@@ -42,7 +42,12 @@ with db_lock:
         meta_comment_id TEXT,
         author_id TEXT,
         post_id TEXT,
-        created_time TEXT
+        created_time TEXT,
+        ambiguous INTEGER,
+        attention_priority TEXT,
+        attention_reason TEXT,
+        attention_action TEXT,
+        attention_sla TEXT
     )
     """)
 
@@ -57,7 +62,12 @@ with db_lock:
         "meta_comment_id": "TEXT",
         "author_id": "TEXT",
         "post_id": "TEXT",
-        "created_time": "TEXT"
+        "created_time": "TEXT",
+        "ambiguous": "INTEGER",
+        "attention_priority": "TEXT",
+        "attention_reason": "TEXT",
+        "attention_action": "TEXT",
+        "attention_sla": "TEXT"
     }
 
     for column, column_type in new_columns.items():
@@ -81,6 +91,13 @@ print("DATABASE PATH:", DB_PATH)
 # =========================
 
 def save_comment(data):
+    attention = data.get("attention") or {}
+
+    ambiguous = data.get("ambiguous")
+    ambiguous_value = (
+        None if ambiguous is None else int(bool(ambiguous))
+    )
+
     with db_lock:
         cursor = conn.execute("""
         INSERT OR IGNORE INTO comments (
@@ -94,9 +111,14 @@ def save_comment(data):
             meta_comment_id,
             author_id,
             post_id,
-            created_time
+            created_time,
+            ambiguous,
+            attention_priority,
+            attention_reason,
+            attention_action,
+            attention_sla
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             data.get("comment"),
             data.get("emotion"),
@@ -108,7 +130,12 @@ def save_comment(data):
             data.get("meta_comment_id"),
             data.get("author_id"),
             data.get("post_id"),
-            data.get("created_time")
+            data.get("created_time"),
+            ambiguous_value,
+            attention.get("priority"),
+            attention.get("reason"),
+            attention.get("action"),
+            attention.get("sla")
         ))
 
         conn.commit()

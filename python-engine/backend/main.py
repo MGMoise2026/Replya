@@ -7,10 +7,10 @@ import asyncio
 import secrets
 
 from datetime import datetime, timezone
+from contextlib import asynccontextmanager
 
 import httpx
 
-from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException, Body, Header
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
@@ -29,6 +29,8 @@ from backend.replya import analyze_comment, ai_generate_reply
 # =========================
 
 PAGE_ID = os.getenv("META_PAGE_ID", "111142484097897")
+DEFAULT_BRAND = os.getenv("REPLYA_BRAND", "personal")
+
 PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN")
 GRAPH_API_VERSION = os.getenv("META_GRAPH_API_VERSION", "v27.0")
 
@@ -126,7 +128,7 @@ def save_result(result):
 
 def process_comment(
     comment,
-    brand="corporate",
+    brand=DEFAULT_BRAND,
     meta_comment_id=None,
     author_id=None,
     post_id=None,
@@ -456,7 +458,7 @@ async def poll_facebook_comments():
                     process_result = await asyncio.to_thread(
                         process_comment,
                         message,
-                        "corporate",
+                        DEFAULT_BRAND,
                         comment_id,
                         author_id,
                         post_id,
@@ -539,7 +541,7 @@ app = FastAPI(
 
 class CommentRequest(BaseModel):
     comment: str
-    brand: str = "corporate"
+    brand: str = DEFAULT_BRAND
 
 
 class FacebookReplyRequest(BaseModel):
@@ -701,12 +703,11 @@ def comments():
 
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard():
-
     comments_data = get_comments()
 
     html_content = """
     <!DOCTYPE html>
-    <html>
+    <html lang="ro">
     <head>
         <meta charset="UTF-8">
         <title>Replya Dashboard</title>
@@ -715,14 +716,34 @@ def dashboard():
                 font-family: Arial, sans-serif;
                 margin: 30px;
                 background: #f5f5f5;
+                color: #222;
             }
-
+            h1 { margin-bottom: 25px; }
+            h2 { margin-top: 35px; }
             .comment {
                 background: white;
                 border: 1px solid #ddd;
                 border-radius: 8px;
-                padding: 15px;
-                margin-bottom: 15px;
+                padding: 16px;
+                margin-bottom: 14px;
+            }
+            .human {
+                border-left: 5px solid #d97706;
+            }
+            .automatic {
+                border-left: 5px solid #16a34a;
+            }
+            .blocked {
+                border-left: 5px solid #777;
+            }
+            .field { margin: 7px 0; }
+            .empty {
+                color: #666;
+                padding: 12px 0;
+            }
+            .priority {
+                font-weight: bold;
+                color: #b45309;
             }
         </style>
     </head>
@@ -730,21 +751,71 @@ def dashboard():
         <h1>Replya Dashboard</h1>
     """
 
+    human_items = []
+    automatic_items = []
+    blocked_items = []
+
     for item in comments_data:
+        action = item.get("attention_action")
+        safety = item.get("safety_level")
 
-        comment = html.escape(str(item.get("comment", "")))
-        reply = html.escape(str(item.get("reply", "")))
-        safety = html.escape(str(item.get("safety_level", "")))
-        risk = html.escape(str(item.get("risk", "")))
+        if action == "notify_human":
+            human_items.append(item)
+        elif safety == "BLOCK":
+            blocked_items.append(item)
+        else:
+            automatic_items.append(item)
 
-        html_content += f"""
-        <div class="comment">
-            <b>Comentariu:</b> {comment}<br>
-            <b>Safety:</b> {safety}<br>
-            <b>Reply:</b> {reply}<br>
-            <b>Risk:</b> {risk}
+    def render_comment(item, css_class):
+        comment = html.escape(str(item.get("comment") or ""))
+        reply = html.escape(str(item.get("reply") or "—"))
+        safety = html.escape(str(item.get("safety_level") or ""))
+        intent = html.escape(str(item.get("intent") or ""))
+        emotion = html.escape(str(item.get("emotion") or ""))
+        risk = html.escape(str(item.get("risk") or "0"))
+        priority = html.escape(str(item.get("attention_priority") or ""))
+        reason = html.escape(str(item.get("attention_reason") or ""))
+        sla = html.escape(str(item.get("attention_sla") or ""))
+
+        return f"""
+        <div class="comment {css_class}">
+            <div class="field"><b>Comentariu:</b> {comment}</div>
+            <div class="field"><b>Safety:</b> {safety}</div>
+            <div class="field"><b>Intent:</b> {intent}</div>
+            <div class="field"><b>Emoție:</b> {emotion}</div>
+            <div class="field"><b>Răspuns:</b> {reply}</div>
+            <div class="field"><b>Risk:</b> {risk}</div>
+            <div class="field"><b>Prioritate:</b>
+                <span class="priority">{priority or "—"}</span>
+            </div>
+            <div class="field"><b>Motiv:</b> {reason or "—"}</div>
+            <div class="field"><b>SLA:</b> {sla or "—"}</div>
         </div>
         """
+
+    html_content += "<h2>Necesită intervenție umană</h2>"
+
+    if human_items:
+        for item in human_items:
+            html_content += render_comment(item, "human")
+    else:
+        html_content += '<p class="empty">Nu există comentarii în așteptare.</p>'
+
+    html_content += "<h2>Răspunsuri automate</h2>"
+
+    if automatic_items:
+        for item in automatic_items:
+            html_content += render_comment(item, "automatic")
+    else:
+        html_content += '<p class="empty">Nu există răspunsuri automate.</p>'
+
+    html_content += "<h2>Comentarii blocate</h2>"
+
+    if blocked_items:
+        for item in blocked_items:
+            html_content += render_comment(item, "blocked")
+    else:
+        html_content += '<p class="empty">Nu există comentarii blocate.</p>'
 
     html_content += """
     </body>
@@ -825,7 +896,7 @@ async def facebook_webhook(
 
             result = process_comment(
                 message,
-                "corporate",
+                DEFAULT_BRAND,
                 comment_id,
                 author_id,
                 post_id,
