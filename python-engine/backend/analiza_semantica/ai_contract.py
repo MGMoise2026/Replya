@@ -40,14 +40,40 @@ ambiguous:
 confidence:
 - număr între 0.0 și 1.0
 
-Reguli:
+Reguli generale:
 - Analizează sensul real al comentariului, nu doar cuvintele.
 - Nu interpreta automat expresiile religioase ca întrebări.
 - Nu confunda dezacordul cu ura.
 - Nu presupune sarcasm fără indicii clare.
+- Nu inventa intenții care nu reies din text.
+
+Reguli pentru PRAISE:
+- Folosește PRAISE când persoana exprimă apreciere,
+  admirație, entuziasm sau interes pozitiv față de lucrare.
+- Include și comentariile care exprimă nerăbdare pozitivă
+  de a vedea rezultatul final.
+- Exemple:
+  "Este foarte frumoasă icoana!" -> PRAISE
+  "Abia aștept să văd cum arată la final!" -> PRAISE
+  "Sunt nerăbdătoare să văd rezultatul!" -> PRAISE
+  "Aștept cu drag să fie gata!" -> PRAISE
+- Aceste comentarii au emotion POSITIVE.
+
+Reguli pentru celelalte intenții:
+- QUESTION: solicită informații sau pune o întrebare reală.
+- FEEDBACK: exprimă o observație, apreciere critică sau dezacord
+  privind lucrarea ori experiența.
+- HATE: atacă sau jignește persoana, nu doar exprimă o critică.
+- SPIRITUAL: transmite o urare sau expresie religioasă.
+- NEUTRAL: transmite o informație fără apreciere, critică,
+  întrebare sau altă intenție clară.
+
+Important:
+- O exprimare pozitivă despre un rezultat viitor nu este NEUTRAL.
+- Nu clasifica o întrebare reală drept PRAISE doar pentru că
+  este formulată politicos.
 - Dacă mesajul este prea scurt sau neclar, folosește NEUTRAL
   și o încredere redusă.
-- Nu inventa intenții care nu reies din text.
 
 Format JSON obligatoriu:
 {
