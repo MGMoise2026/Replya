@@ -1,4 +1,3 @@
-
 import os
 import hmac
 import hashlib
@@ -163,21 +162,9 @@ def process_comment(
 
     core_reply = result.get("reply")
 
-    if result.get("safety_level") == "BLOCK" or not core_reply:
-        result["all_variants"] = []
-
-    else:
-        try:
-            result["all_variants"] = ai_generate_reply(
-                comment,
-                intent=result.get("intent")
-            )
-
-        except Exception as error:
-            print("AI VARIANTS ERROR:", str(error))
-            result["all_variants"] = []
-
-    # Pastram raspunsul final al motorului principal Replya.
+    # Replya foloseste un singur raspuns final, generat de motorul principal.
+    # Nu generam si nu returnam variante alternative.
+    result.pop("all_variants", None)
     result["reply"] = core_reply
 
     result["meta_comment_id"] = meta_comment_id
