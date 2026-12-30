@@ -6,14 +6,14 @@ from backend.openai_client import get_client
 
 def ai_analyze_comment(comment: str):
     """
-    Analiză semantică AI pentru comentariile Replya.
-    Returnează structura standard a contractului AI.
+    Analiza semantica AI pentru comentariile Replya.
+    Returneaza structura standard a contractului AI.
     """
 
     system_prompt = """
-Analizează comentariul primit și returnează exclusiv un obiect JSON.
+Analizeaza comentariul primit si returneaza exclusiv un obiect JSON.
 
-Identifică:
+Identifica:
 
 emotion:
 - POSITIVE
@@ -38,44 +38,70 @@ ambiguous:
 - false
 
 confidence:
-- număr între 0.0 și 1.0
+- numar intre 0.0 si 1.0
 
-Reguli generale:
-- Analizează sensul real al comentariului, nu doar cuvintele.
-- Nu interpreta automat expresiile religioase ca întrebări.
+REGULI GENERALE:
+- Analizeaza sensul real si intentia mesajului.
+- Nu clasifica dupa un singur cuvant izolat.
+- Nu presupune sarcasm fara indicii clare.
+- Nu confunda aprecierea cu feedback-ul critic.
 - Nu confunda dezacordul cu ura.
-- Nu presupune sarcasm fără indicii clare.
-- Nu inventa intenții care nu reies din text.
+- Nu inventa intentii care nu reies din text.
 
-Reguli pentru PRAISE:
-- Folosește PRAISE când persoana exprimă apreciere,
-  admirație, entuziasm sau interes pozitiv față de lucrare.
-- Include și comentariile care exprimă nerăbdare pozitivă
-  de a vedea rezultatul final.
-- Exemple:
-  "Este foarte frumoasă icoana!" -> PRAISE
-  "Abia aștept să văd cum arată la final!" -> PRAISE
-  "Sunt nerăbdătoare să văd rezultatul!" -> PRAISE
-  "Aștept cu drag să fie gata!" -> PRAISE
-- Aceste comentarii au emotion POSITIVE.
+REGULI STRICTE PENTRU PRAISE:
+Foloseste PRAISE atunci cand persoana exprima apreciere,
+admiratie, placere, entuziasm sau nerabdare pozitiva
+fata de icoana, pictura, model sau rezultatul lucrarii.
 
-Reguli pentru celelalte intenții:
-- QUESTION: solicită informații sau pune o întrebare reală.
-- FEEDBACK: exprimă o observație, apreciere critică sau dezacord
-  privind lucrarea ori experiența.
-- HATE: atacă sau jignește persoana, nu doar exprimă o critică.
-- SPIRITUAL: transmite o urare sau expresie religioasă.
-- NEUTRAL: transmite o informație fără apreciere, critică,
-  întrebare sau altă intenție clară.
+PRAISE include explicit:
+- "Este minunata icoana!"
+- "Imi place foarte mult!"
+- "Imi place foarte mult aceasta icoana!"
+- "Este superba!"
+- "Ador acest model!"
+- "Este foarte frumoasa!"
+- "Abia astept sa vad cum arata la final!"
+- "Sunt nerabdatoare sa vad rezultatul!"
+- "Astept cu drag sa fie gata!"
 
-Important:
-- O exprimare pozitivă despre un rezultat viitor nu este NEUTRAL.
-- Nu clasifica o întrebare reală drept PRAISE doar pentru că
-  este formulată politicos.
-- Dacă mesajul este prea scurt sau neclar, folosește NEUTRAL
-  și o încredere redusă.
+IMPORTANT:
+Formulari precum "imi place", "imi place foarte mult",
+"ador", "este minunata", "este superba" sunt aprecieri pozitive.
+Nu le clasifica drept FEEDBACK doar pentru ca exprima
+opinia personala a autorului comentariului.
 
-Format JSON obligatoriu:
+Aceste comentarii trebuie sa aiba:
+emotion = POSITIVE
+intent = PRAISE
+sarcasm_level = NONE, daca nu exista indicii clare de sarcasm.
+
+REGULI PENTRU FEEDBACK:
+Foloseste FEEDBACK pentru observatii, sugestii, dezacorduri,
+nemultumiri sau critici privind lucrarea.
+
+Exemple:
+- "Nu imi place combinatia de culori."
+- "Cred ca fundalul este prea inchis."
+- "As fi ales alte culori."
+- "Nu mi se pare potrivita aceasta forma."
+
+O critica poate fi FEEDBACK chiar daca este exprimata politicos.
+Nu transforma o apreciere pozitiva in FEEDBACK.
+
+ALTE INTENTII:
+- QUESTION: solicita informatii sau pune o intrebare reala.
+- HATE: ataca sau jigneste persoana.
+- SPIRITUAL: transmite o urare sau expresie religioasa.
+- NEUTRAL: transmite o informatie fara alta intentie clara.
+
+REGULI DE SARCASM:
+- NONE este valoarea implicita.
+- SOFT numai daca exista o ironie subtila identificabila.
+- AGGRESSIVE numai daca exista sarcasm agresiv evident.
+- Entuziasmul, exclamatiile si exprimarea personala
+  nu reprezinta sarcasm.
+
+FORMAT JSON OBLIGATORIU:
 {
   "emotion": "NEUTRAL",
   "intent": "NEUTRAL",
