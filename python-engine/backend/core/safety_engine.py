@@ -1,3 +1,4 @@
+
 # Brand risk thresholds
 BRAND_PRESETS = {
     "premium": {
@@ -15,9 +16,21 @@ BRAND_PRESETS = {
 }
 
 
-def detect_safety_level(decision, emotion, risk, intent, brand, sarcasm_level, sarcasm_score, ambiguous, hate):
-
-    preset = BRAND_PRESETS.get(brand, BRAND_PRESETS["premium"])
+def detect_safety_level(
+    decision,
+    emotion,
+    risk,
+    intent,
+    brand,
+    sarcasm_level,
+    sarcasm_score,
+    ambiguous,
+    hate
+):
+    preset = BRAND_PRESETS.get(
+        brand,
+        BRAND_PRESETS["premium"]
+    )
 
     # =========================
     # 1) HATE & ABUSE → BLOCK
@@ -26,34 +39,45 @@ def detect_safety_level(decision, emotion, risk, intent, brand, sarcasm_level, s
         return "BLOCK"
 
     # =========================
-    # 2) SARCASM
+    # 2) AGGRESSIVE SARCASM
     # =========================
     if sarcasm_level == "AGGRESSIVE":
         return "BLOCK" if brand == "strict" else "SENSITIVE"
 
-    if sarcasm_level == "SOFT":
-        return "SAFE" if brand == "fun" else "SENSITIVE"
+    # =========================
+    # 3) POSITIVE PRAISE
+    # =========================
+    # Aprecierea pozitiva nu devine SENSITIVE
+    # doar din cauza unui scor de sarcasm subtil.
+    if intent == "PRAISE" and emotion == "POSITIVE":
+        return "SAFE"
 
     # =========================
-    # 3) QUESTIONS → SAFE
+    # 4) QUESTIONS → SAFE
     # =========================
     if intent == "QUESTION":
         return "SAFE"
 
     # =========================
-    # 4) AMBIGUITY
+    # 5) AMBIGUITY
     # =========================
     if ambiguous:
         return "SENSITIVE"
 
     # =========================
-    # 5) BLOCK LOGIC
+    # 6) BLOCK LOGIC
     # =========================
     if decision == "BLOCK" or risk >= preset["block_risk"]:
         return "BLOCK"
 
-       # =========================
-    # 6) NEGATIVE FEEDBACK
+    # =========================
+    # 7) SOFT SARCASM
+    # =========================
+    if sarcasm_level == "SOFT":
+        return "SAFE" if brand == "fun" else "SENSITIVE"
+
+    # =========================
+    # 8) NEGATIVE FEEDBACK
     # =========================
     if emotion == "NEGATIVE":
         if intent in ("FEEDBACK", "COMPLAINT", "CRITICISM"):
@@ -68,12 +92,12 @@ def detect_safety_level(decision, emotion, risk, intent, brand, sarcasm_level, s
         return "SENSITIVE"
 
     # =========================
-    # 7) RISK THRESHOLD
+    # 9) RISK THRESHOLD
     # =========================
     if risk >= preset["sensitive_risk"]:
         return "SENSITIVE"
 
     # =========================
-    # 8) DEFAULT
+    # 10) DEFAULT
     # =========================
     return "SAFE"

@@ -1,29 +1,33 @@
+
 def detect_sarcasm(comment):
     text = comment.lower().strip()
     text = text.replace("…", "...")
-    # sarcasm scurt + puncte suspensive
-    if text.endswith("...") and len(text.split()) <= 3:
-        return "SOFT", 0.6
 
-    # sarcasm soft (ironie ușoară)
+    # Punctele suspensive singure nu demonstreaza sarcasm.
+    # Nu clasificam automat mesajele scurte ca SOFT.
+
+    # Expresii care pot indica ironie subtila,
+    # dar numai in contexte clar ironice.
     soft_patterns = [
-        "glum",
+        "da, sigur",
+        "ce surpriza",
+        "mare realizare",
         "foarte profesionist",
-        "bravo",
-        "wow",
         "excelent, ca de obicei",
         "super, ca de obicei",
-        "minunat",
-        "perfect"
+        "bravo, exact ce trebuia",
+        "asta mai lipsea",
+        "foarte convingator",
+        "foarte convingatoare"
     ]
 
-    # cuvinte agresive directe
+    # Cuvinte agresive directe
     aggressive_words = [
         "prost", "jalnic", "penibil", "mizerie", "dezastru", "ridicol",
         "idiot", "proastă", "proasta", "slab", "varză", "varza"
     ]
 
-    # sarcasm + atac asupra competenței (foarte important)
+    # Sarcasm + atac asupra competentei
     competence_attack_patterns = [
         "geniali la",
         "buni la",
@@ -40,47 +44,48 @@ def detect_sarcasm(comment):
 
     score = 0
 
-    # 1) sarcasm soft
+    # 1. Indicii de ironie subtila
     if any(p in text for p in soft_patterns):
         score += 0.5
 
-    # 2) agresivitate directă
+    # 2. Agresivitate directa
     if any(w in text for w in aggressive_words):
         score += 0.4
 
-    # 3) sarcasm + atac competență → boost mare
+    # 3. Atac asupra competentei
     if any(p in text for p in competence_attack_patterns):
         score += 0.5
 
-    # clasificare finală
+    # Clasificare finala
     if score >= 0.9:
         return "AGGRESSIVE", score
 
     if score >= 0.5:
         return "SOFT", score
 
-    return None, score
+    return "NONE", score
 
 
 def detect_hate(comment):
     text = comment.lower()
 
-    # insulte directe
+    # Insulte directe
     insult_words = [
         "prost", "proști", "idiot", "idioți",
         "rahat", "mizerie", "penibil", "jalnic",
         "ridicol", "nesimțiți", "incompetenți"
     ]
 
-    # referințe la persoană / brand
+    # Referinte la persoana / brand
     target_patterns = [
-        "sunteți", "sunteti", "voi", "firma", "compania", "voi sunteți", "voi sunteti"
+        "sunteți", "sunteti", "voi", "firma",
+        "compania", "voi sunteți", "voi sunteti"
     ]
 
     has_insult = any(w in text for w in insult_words)
     has_target = any(t in text for t in target_patterns)
 
-    # hate real = insultă + target
+    # Hate real = insulta + tinta
     if has_insult and has_target:
         return True
 

@@ -1,3 +1,4 @@
+
 print(">>> ORCHESTRATOR LOADED")
 
 # backend/core/orchestrator.py
@@ -54,9 +55,7 @@ def is_ack_message(message: str) -> bool:
 # ANALYZE COMMENT (CORE)
 # =========================
 def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None):
-    
 
-    
     # =========================
     # 0) CONTEXT DEFAULT
     # =========================
@@ -69,7 +68,7 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     last_action = context.get("last_action")
 
     # =========================
-    # 🔕 ACK CLOSURE — EARLY EXIT
+    # ACK CLOSURE — EARLY EXIT
     # =========================
     if is_ack_message(comment):
 
@@ -87,27 +86,29 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     brand = user_brand or "premium"
 
     # =========================
-    # 1) DETECȚII DE BAZĂ
+    # 1) DETECTII DE BAZA
     # =========================
     decision = classify_comment(comment)
     emotion = detect_emotion(comment)
     intent = detect_intent(comment)
     hate = detect_hate(comment)
 
-    # 🔥 DETECTARE SPIRITUAL (MVP)
+    # DETECTARE SPIRITUALA
     text = comment.lower()
 
     if any(word in text for word in [
-        "doamne", "dumnezeu", "amin", "rugăciune", "roagă", "binecuvântează",
-        "miluiește", "miluieste", "păcate", "pacate"
+        "doamne", "dumnezeu", "amin", "rugăciune", "roagă",
+        "binecuvântează", "miluiește", "miluieste",
+        "păcate", "pacate"
     ]):
         intent = "SPIRITUAL"
 
-    # 🔥 FIX CRITIC — HATE override
+    # HATE override
     if hate:
         intent = "HATE"
 
     ai_result = ai_analyze_comment(comment)
+
     # =========================
     # ARBITRATION LAYER (AI assist)
     # =========================
@@ -127,43 +128,48 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
 
     print("DEBUG AI RESULT:", ai_result)
 
-
     if intent == "NEUTRAL":
         ai_intent = ai_result.get("intent")
         if ai_intent and ai_intent != "NEUTRAL":
             intent = ai_intent
 
-   
     # =========================
-    # 2) DETECȚII AVANSATE
+    # 2) DETECTII AVANSATE
     # =========================
     sarcasm_level, sarcasm_score = detect_sarcasm(comment)
-    # 🔥 NORMALIZARE SARCASM
+
     if sarcasm_level is None:
         sarcasm_level = "NONE"
-    # 🔥 FIX SARCASM → FEEDBACK
-    if sarcasm_level == "SOFT":
-        intent = "FEEDBACK"
-    # SOFT sarcasm downgrade rule
-    if sarcasm_level == "SOFT" and intent == "PRAISE":
-        intent = "FEEDBACK"
 
+    # Sarcasmul agresiv modifica intentia.
+    # Sarcasmul subtil nu transforma automat o apreciere in feedback.
     if sarcasm_level == "AGGRESSIVE":
         intent = "SARCASTIC_ATTACK"
-    
 
-    ambiguous = detect_ambiguity(comment, emotion, intent, sarcasm_level)
-    # 🔥 dacă avem sarcasm clar → NU mai e ambiguu
-    if sarcasm_level != "NONE":
+    ambiguous = detect_ambiguity(
+        comment,
+        emotion,
+        intent,
+        sarcasm_level
+    )
+
+    if sarcasm_level == "AGGRESSIVE":
         ambiguous = False
 
-    # 🔥 fallback: dacă e None → False
     if ambiguous is None:
         ambiguous = False
 
-    risk = calculate_risk(comment, decision, emotion, intent, hate, sarcasm_level)
+    risk = calculate_risk(
+        comment,
+        decision,
+        emotion,
+        intent,
+        hate,
+        sarcasm_level
+    )
 
     force_safe = False
+
     if risk == 0 and intent == "NEUTRAL":
         force_safe = True
 
@@ -173,6 +179,7 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     memory = get_user_memory(user_id)
 
     current_count = 1
+
     if memory:
         current_count = memory.get("count", 0) + 1
 
@@ -191,8 +198,6 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     if force_safe:
         safety_level = "SAFE"
     else:
-        
-
         safety_level = detect_safety_level(
             decision,
             emotion,
@@ -211,33 +216,31 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     context["current_count"] = current_count
 
     attention, attention_explain = detect_attention_priority(
-    comment=comment,
-    safety_level=safety_level,
-    risk=risk,
-    brand=brand,
-    context=context
+        comment=comment,
+        safety_level=safety_level,
+        risk=risk,
+        brand=brand,
+        context=context
     )
+
     # FORCE ESCALATION FOR NEGATIVE SENSITIVE
     if safety_level == "SENSITIVE" and emotion == "NEGATIVE":
-            attention = {
-                "priority": "HIGH",
-                "reason": "negative_public_feedback",
-                "action": "notify_human",
-                "sla": "urgent"
-            }
+        attention = {
+            "priority": "HIGH",
+            "reason": "negative_public_feedback",
+            "action": "notify_human",
+            "sla": "urgent"
+        }
 
     # FORCE ESCALATION FOR QUESTIONS
     elif intent == "QUESTION":
-            attention = {
-                "priority": "MEDIUM",
-                "reason": "user_question",
-                "action": "notify_human",
-                "sla": "normal"
-            }
+        attention = {
+            "priority": "MEDIUM",
+            "reason": "user_question",
+            "action": "notify_human",
+            "sla": "normal"
+        }
 
-
-
-    # QUESTION → notify human
     if intent == "QUESTION":
         attention = {
             "priority": "MEDIUM",
@@ -246,8 +249,15 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
         }
 
     if attention.get("action") == "notify_human":
-        
-        log_attention_event(user_id, comment, attention, risk, context)
+
+        log_attention_event(
+            user_id,
+            comment,
+            attention,
+            risk,
+            context
+        )
+
         send_attention_webhook({
             "user_id": user_id,
             "comment": comment,
@@ -257,7 +267,7 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
         })
 
     # =========================
-    # 5) GENERARE RĂSPUNS
+    # 5) GENERARE RASPUNS
     # =========================
     if has_suppress_override(user_id):
         reply = None
@@ -265,6 +275,7 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
         print("FINAL INTENT:", intent)
         print("FINAL SARCASM:", sarcasm_level)
         print("FINAL SAFETY:", safety_level)
+
         reply = generate_reply(
             safety_level,
             intent=intent,
@@ -284,7 +295,11 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     # =========================
     # 6) MEMORY LIGHT (WRITE)
     # =========================
-    update_user_memory(user_id, risk, sarcasm_level)
+    update_user_memory(
+        user_id,
+        risk,
+        sarcasm_level
+    )
 
     # =========================
     # 7) OUTPUT FINAL
@@ -298,18 +313,18 @@ def analyze_comment(comment, user_brand=None, user_id="anonymous", context=None)
     context["depth"] += 1
 
     return {
-    "comment": comment,
-    "safety_level": safety_level,
-    "emotion": emotion or "NEUTRAL",
-    "intent": intent or "NEUTRAL",
-    "sarcasm_level": sarcasm_level or "NONE",
-    "hate": False if hate is None else hate,
-    "risk": risk,
-    "ambiguous": False if ambiguous is None else ambiguous,
-    "reply": reply if safety_level != "BLOCK" else None,
-    "brand": brand,
-    "context": context,
-    "attention": attention,
-    "attention_explain": attention_explain,
-    "engine": "replya-core"
-}
+        "comment": comment,
+        "safety_level": safety_level,
+        "emotion": emotion or "NEUTRAL",
+        "intent": intent or "NEUTRAL",
+        "sarcasm_level": sarcasm_level or "NONE",
+        "hate": False if hate is None else hate,
+        "risk": risk,
+        "ambiguous": False if ambiguous is None else ambiguous,
+        "reply": reply if safety_level != "BLOCK" else None,
+        "brand": brand,
+        "context": context,
+        "attention": attention,
+        "attention_explain": attention_explain,
+        "engine": "replya-core"
+    }
